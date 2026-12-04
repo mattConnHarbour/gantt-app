@@ -19,7 +19,7 @@ test('repeated Granola queries are bounded within one request', async () => {
       if (body.text.format.name === 'reasoning_route') return answer({ tier: 'high' });
       if (body.text.format.name === 'progress_update') return answer({ message: 'Checking notes.' });
       modelCalls++;
-      if (modelCalls <= 4) return answer({ action: 'search', granolaQuery: 'Acme', slackQuery: null, pylonQuery: null, orbitQuery: null, orbitPath: null, demosQuery: null, tasks: [] });
+      if (modelCalls <= 7) return answer({ action: 'search', granolaQuery: 'Acme', slackQuery: null, pylonQuery: null, orbitQuery: null, orbitPath: null, demosQuery: null, tasks: [] });
       assert.match(JSON.parse(body.input).searchResults.granola.error, /repeat limit/);
       return answer({ action: 'reply', reply: 'Search was bounded.', tasks: [] });
     }
@@ -27,6 +27,6 @@ test('repeated Granola queries are bounded within one request', async () => {
   }) as typeof fetch;
   try {
     await handleMention('EvRepeat', { type: 'message', channel_type: 'im', channel: 'D1', user: 'UOWNER', ts: '1794931600.000001', text: 'Search Granola for Acme' });
-    assert.equal(granolaCalls, 3); assert.equal(posts.at(-1), 'Search was bounded.');
+    assert.equal(granolaCalls, 6); assert.equal(posts.at(-1), 'Search was bounded.');
   } finally { globalThis.fetch = original; await rm(process.env.GANTT_DATA_DIR!, { recursive: true, force: true }); }
 });
