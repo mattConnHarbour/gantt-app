@@ -31,7 +31,7 @@ test('sends only meaningful new updates to the owner and preserves baselines and
   }) as typeof fetch;
   try {
     await storage.createTicket({ id: 'custom-test', title: 'Demo', customer: 'Acme', startDate: '2026-11-19', endDate: '2026-11-20' });
-    const watcher = createProactiveWatcher({ now: () => time, minAnalysisMs: 1000, minMessageMs: 3600000 });
+    const watcher = createProactiveWatcher({ now: () => time, minAnalysisMs: 1000, minMessageMs: 3600000, slackIntervalMs: 10000 });
     await watcher.tick();
     assert.equal(sent.length, 0, 'initial source snapshots establish a silent baseline');
     assert.equal(generated, 0);

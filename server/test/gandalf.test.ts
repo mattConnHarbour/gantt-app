@@ -79,7 +79,8 @@ test('signed Slack events create one task and reject forged requests', async () 
     process.env.GRANOLA_API_KEY = 'granola-test';
     globalThis.fetch = (async (url: string | URL | Request) => {
       if (String(url).includes('auth.test')) return Response.json({ ok: true, user_id: 'U2', team_id: 'T1' });
-      if (String(url).includes('granola.ai')) return Response.json({ notes: [{ title: 'Acme roadmap', id: 'not_test', summary: 'Demo plan' }], hasMore: false });
+      if (String(url).includes('granola.ai/v1/notes/not_test')) return Response.json({ id: 'not_test', title: 'Acme roadmap', summary_text: 'Demo plan' });
+      if (String(url).includes('granola.ai')) return Response.json({ notes: [{ title: 'Acme roadmap', id: 'not_test' }], hasMore: false });
       throw new Error('Unexpected search request');
     }) as typeof fetch;
     assert.match((await searchSlack('Acme', 'U1') as any).error, /does not belong/);

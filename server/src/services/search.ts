@@ -1,3 +1,5 @@
+import { granolaGet } from './granola-api.js';
+
 /** Pylon and repository access are restricted to the owner's direct conversation. */
 export function canSearch(channelType: string | undefined, user: string | undefined): boolean {
   return channelType === 'im' && !!user && !!process.env.GANDALF_SEARCH_OWNER && user === process.env.GANDALF_SEARCH_OWNER;
@@ -18,34 +20,59 @@ export async function searchSlack(query: string, user: string): Promise<unknown>
   } catch { return { error: 'Slack search is temporarily unavailable.' }; }
 }
 
+type CachedGranola = { version: string; detail: Record<string, unknown> };
+const granolaCache = new Map<string, CachedGranola>();
+let granolaCacheToken = '';
+
+/** Search note summaries across accessible pages, with bounded time and explicit gaps. */
 export async function searchGranola(query: string): Promise<unknown> {
   const token = process.env.GRANOLA_API_KEY;
   if (!token) return { error: 'Granola search is not connected.' };
+  const terms = query.toLowerCase().slice(0, 300).split(/\s+/).filter(Boolean);
+  if (!terms.length) return { error: 'A search query is required.' };
+  if (granolaCacheToken !== token) { granolaCache.clear(); granolaCacheToken = token; }
+  const deadline = Date.now() + 45000; const matches: unknown[] = [];
+  let cursor = '', more = false, scanned = 0, failed = 0, pages = 0, stopped = false, matched = 0;
   try {
-    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-    if (!terms.length) return { error: 'A search query is required.' };
-    const matches: any[] = [];
-    let cursor = '';
-    let more = false;
-    for (let page = 0; page < 10; page++) {
-      const url = new URL('https://public-api.granola.ai/v1/notes');
-      url.searchParams.set('page_size', '30');
+    for (; pages < 100; pages++) {
+      if (Date.now() >= deadline) { stopped = true; break; }
+      const url = new URL('https://public-api.granola.ai/v1/notes'); url.searchParams.set('page_size', '30');
       if (cursor) url.searchParams.set('cursor', cursor);
-      const response = await fetch(url, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
-      if (!response.ok) return { error: `Granola search failed (HTTP ${response.status}).` };
+      const response = await granolaGet(url, token, deadline);
+      if (!response.ok) { if (!scanned) return { error: `Granola search failed (HTTP ${response.status}).` }; stopped = true; break; }
       const data = await response.json() as any;
-      if (!Array.isArray(data.notes) || typeof data.hasMore !== 'boolean') return { error: 'Granola returned an invalid response.' };
-      for (const note of data.notes) {
-        const haystack = JSON.stringify(note).toLowerCase();
-        if (terms.every(term => haystack.includes(term))) matches.push(note);
+      if (!Array.isArray(data.notes) || typeof data.hasMore !== 'boolean') { stopped = true; break; }
+      const notes = data.notes.filter((note: any) => !note.deleted_at && typeof note.id === 'string');
+      for (let i = 0; i < notes.length; i += 5) {
+        if (Date.now() >= deadline) { stopped = true; break; }
+        const details = await Promise.all(notes.slice(i, i + 5).map(async (note: any) => {
+          const cached = granolaCache.get(note.id);
+          if (note.updated_at && cached && cached.version === note.updated_at) return cached.detail;
+          try {
+            const result = await granolaGet(`https://public-api.granola.ai/v1/notes/${encodeURIComponent(note.id)}`, token, deadline);
+            if (!result.ok) return null;
+            const item = await result.json() as any;
+            if (!item || typeof item !== 'object' || item.id !== note.id) return null;
+            const detail = { id: item.id, title: item.title || note.title, web_url: item.web_url, updated_at: item.updated_at || note.updated_at, summary: String(item.summary_text || item.summary_markdown || '').slice(0, 12000), owner: item.owner, attendees: item.attendees };
+            if (note.updated_at) { if (granolaCache.size >= 1500) granolaCache.clear(); granolaCache.set(note.id, { version: note.updated_at, detail }); }
+            return detail;
+          } catch { return null; }
+        }));
+        for (let j = 0; j < details.length; j++) {
+          const note = notes[i + j]; const detail = details[j]; scanned++;
+          if (!detail) failed++;
+          const evidence = detail || { id: note.id, title: note.title, updated_at: note.updated_at, detail_unavailable: true };
+          if (terms.every(term => JSON.stringify(evidence).toLowerCase().includes(term))) { matched++; if (matches.length < 10) matches.push(evidence); }
+        }
       }
       more = data.hasMore;
-      if (!more) break;
-      if (!data.cursor || data.cursor === cursor) return { error: 'Granola pagination was incomplete.' };
+      if (stopped || !more) break;
+      if (typeof data.cursor !== 'string' || !data.cursor || data.cursor === cursor) { stopped = true; break; }
       cursor = data.cursor;
     }
-    return { matches: matches.slice(0, 10).map(note => JSON.stringify(note).slice(0, 8000)), totalMatchesInScannedNotes: matches.length, incomplete: more, coverage: 'Searches up to 300 note records, not transcripts.' };
-  } catch { return { error: 'Granola search is temporarily unavailable.' }; }
+    const incomplete = stopped || more || failed > 0 || pages >= 100;
+    return { matches, totalMatchesInScannedNotes: matched, scannedNotes: scanned, failedDetails: failed, incomplete, coverage: 'Searches accessible note titles, metadata and note summaries across up to 3,000 notes or 45 seconds; returns at most 10 matches. Transcripts are not searched. Incomplete results indicate a scan limit or unavailable note details.' };
+  } catch { return scanned ? { matches, totalMatchesInScannedNotes: matched, scannedNotes: scanned, failedDetails: failed, incomplete: true, coverage: 'Partial Granola note-summary search; the API or time limit interrupted the scan. Transcripts were not searched.' } : { error: 'Granola search is temporarily unavailable.' }; }
 }
 
 /** Search issue titles and initial bodies, or read a specific issue and its messages. */

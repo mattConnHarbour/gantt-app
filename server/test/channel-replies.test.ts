@@ -23,7 +23,8 @@ test('channels require an @mention, while direct messages and searches still wor
     }
     if (u.includes('auth.test')) return Response.json({ ok: true, user_id: 'UOWNER', team_id: 'T1' });
     if (u.includes('search.messages')) return Response.json({ ok: true, messages: { matches: [{ text: 'Customer update', permalink: 'https://example.com/message' }], total: 1 } });
-    if (u.includes('granola.ai')) return Response.json({ notes: [{ title: 'Customer meeting' }], hasMore: false });
+    if (u.includes('granola.ai/v1/notes/not_customer')) return Response.json({ id: 'not_customer', title: 'Customer meeting', summary_text: 'Customer meeting notes' });
+    if (u.includes('granola.ai')) return Response.json({ notes: [{ id: 'not_customer', title: 'Customer meeting' }], hasMore: false });
     if (u.includes('chat.postMessage')) { const body = JSON.parse(String(init?.body)); posts.push(body); return Response.json({ ok: true }); }
     if (u.includes('openai.com')) {
       const request = JSON.parse(String(init?.body));
